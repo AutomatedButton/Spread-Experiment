@@ -1,0 +1,221 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+
+Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Ctrl+Shift+Enter*. 
+
+```{r}
+#install.packages("rvest", "tidyverse")
+if(!require(googlesheets4)) install.packages("googlesheets4")
+if(!require(googledrive)) install.packages("googledrive")
+if(!require(r2r)) install.packages("r2r")
+```
+
+```{r}
+teamHash <- hashtab("identical", 30)
+# I hate that there's probably a better way to do this, but I can't find it.
+sethash(teamHash, "Hawks", "Atlanta Hawks")
+sethash(teamHash, "Hornets", "Charlotte Hornets")
+sethash(teamHash, "Heat", "Miami Heat")
+sethash(teamHash, "Magic", "Orlando Magic")
+sethash(teamHash, "Wizards", "Washington Wizards")
+sethash(teamHash, "Bulls", "Chicago Bulls")
+sethash(teamHash, "Cavaliers", "Cleveland Cavaliers")
+sethash(teamHash, "Pistons", "Detroit Pistons")
+sethash(teamHash, "Pacers", "Indiana Pacers")
+sethash(teamHash, "Celtics", "Boston Celtics")
+sethash(teamHash, "Nets", "Brooklyn Nets")
+sethash(teamHash, "Knicks", "New York Knicks")
+sethash(teamHash, "ers", "Philadelphia 76ers")
+sethash(teamHash, "Raptors", "Toronto Raptors")
+sethash(teamHash, "Mavericks", "Dallas Mavericks")
+sethash(teamHash, "Rockets", "Houston Rockets")
+sethash(teamHash, "Grizzlies", "Memphis Grizzlies")
+sethash(teamHash, "Pelicans", "New Orleans Pelicans")
+sethash(teamHash, "Spurs", "San Antonio Spurs")
+sethash(teamHash, "Warriors", "Golden State Warriors")
+sethash(teamHash, "Clippers", "LA Clippers")
+sethash(teamHash, "Lakers", "Los Angeles Lakers")
+sethash(teamHash, "Suns", "Phoenix Suns")
+sethash(teamHash, "Kings", "Sacramento Kings")
+sethash(teamHash, "Nuggets", "Denver Nuggets")
+sethash(teamHash, "Timberwolves", "Minnesota Timberwolves")
+sethash(teamHash, "Thunder", "Oklahoma City Thunder")
+sethash(teamHash, "Trail Blazers", "Portland Trail Blazers")
+sethash(teamHash, "Jazz", "Utah Jazz")
+```
+
+```{r}
+library(rvest, tidyverse)
+#missing: googlesheets4, r2r
+library(lubridate, googledrive)
+
+ESPN_Link <- read_html("https://www.espn.com/nba/lines")
+Vegas_Insider_Link <- read_html("https://www.vegasinsider.com/nba/odds/las-vegas/")
+
+```
+
+```{r}
+test_df <- ESPN_Link %>% html_node("Card__Content")
+```
+
+
+```{r}
+#Testing Vegas Insider Scraping
+Vegas_df <- Vegas_Insider_Link %>% html_nodes(".odds-table-moneyline--0") %>% html_table()
+Vegas_df <- as.data.frame(Vegas_df)
+#print(Vegas_df)
+
+Vegas_df_pruned <- dplyr::filter(Vegas_df, !((Vegas_df$X2 == "") | (grepl("Matchup", Vegas_df$X2))))
+#Vegas_df_pruned <- subset.data.frame(Vegas_df_pruned, select = -c(X2, X11))
+```
+
+```{r}
+#Renaming the columns, not future proofed, would love to see if it could be
+colnames(Vegas_df_pruned) <- c("Team","VegasInsider", "Bet365", "FanDuel", "BetMGM", "Caesar's Sportsbook", "PointsBet", "DraftKings","HardRock BET", "BetRivers")
+
+#Need to think of a better name for the Dataframe later
+Vegas_df_3 <- subset.data.frame(Vegas_df_pruned, select = c(Team))
+Vegas_df_3$Team <- gsub("([0-9]+)", "", Vegas_df_3$Team)
+Vegas_df_3$Team <- substr(Vegas_df_3$Team, 2, 30)
+
+Vegas_df_pruned <- subset.data.frame(Vegas_df_pruned, select = -c(Team))
+Vegas_df_pruned <- apply(Vegas_df_pruned, 2, function(x) gsub(" ", "", x))
+Vegas_df_pruned <- apply(Vegas_df_pruned, 2, function(x) gsub("\\+", "", x))
+Vegas_df_pruned <- apply(Vegas_df_pruned, 2, function(x) gsub("even", 100, x))
+Vegas_df_pruned <- apply(Vegas_df_pruned, 2, function(x) gsub("-100", 100, x))
+Vegas_df_3 <- cbind(Vegas_df_3, Vegas_df_pruned)
+```
+
+
+
+```{r}
+#Fucking around with Vegas_df_3 data manipulation
+Vegas_df_4 <- subset.data.frame(Vegas_df_3, select = c(Team))
+Vegas_df_4$"Best Odds" <- NA
+Vegas_df_4$Sportsbook <- NA
+
+temp_df <- subset.data.frame(Vegas_df_3, select = -c(Team))
+
+Vegas_df_4$"Best Odds" <- apply(temp_df, 1, function(x) max(x))
+#Vegas_df_4$"Sportsbook" <- apply(temp_df, 1, function(x) colnames(temp_df)[which(df==max(x), arr.ind = TRUE)])
+#print(colnames(temp_df)[which(df==max(temp_df[1,]), arr.ind = TRUE)])
+```
+
+```{r}
+#df <- data.frame(matrix(sample(1:100,12), ncol=3))
+```
+
+```{r}
+#print(which(df==31, arr.ind=TRUE))
+```
+
+
+```{r}
+#Actual scraping 
+df <- ESPN_Link %>% html_nodes(".margin-date") %>% html_nodes(".Table") %>% html_table()
+dates <- ESPN_Link %>% html_nodes(".margin-subtitle") %>% html_text()
+dates <- lapply(dates, function(x) sub('.*, ', '', x))
+dates <- lapply(dates, function(x) as.character.POSIXt(strptime(x, format = "%B %d")))
+
+
+lastTime <- as.character.POSIXt(strptime("12:00 AM", format = "%I:%M %p"))
+isCurrentDate <- TRUE 
+currentTime <- Sys.time()
+
+
+#Resetting df2
+df2 <- NULL
+
+# Long ass line so quick helper to make it look clean, also want to expand this
+# function
+clean_date <- function(dateString) {
+  
+  dateString <- as.character.POSIXt(strptime(dateString, format = "%I:%M %p"))
+  #print(as.numeric(difftime(lastTime, dateString, units = "hours")))
+  if (as.numeric(difftime(currentTime, dateString)) < 0) {
+    # Create new flag
+  }
+  
+  if (as.numeric(difftime(lastTime, dateString)) > 0) {
+    isCurrentDate <<- FALSE
+  }
+  
+  lastTime <<- dateString
+  #print(lastTime)
+  return(dateString)
+}
+
+next_date <- function(dateString, newDate) {
+  
+  if (as.numeric(difftime(lastTime, dateString)) < 0) {
+    
+  }
+}
+
+#It's so inefficient but who cares?
+#I wish I could get map or foldl/r working on this bit
+for (val in 1:length(df)) {
+  df[[val]]$"Game Time" <- clean_date(colnames(df[[val]])[1])
+  df[[val]]$"Opponent" <- ""
+  df[[val]]$"Location" <- "Home"
+  df[[val]][1,8] <- "Away"
+  df[[val]][1,7] <- df[[val]][2,1]
+  df[[val]][2,7] <- df[[val]][1,1]
+  colnames(df[[val]])[1] <- "Team"
+  
+  if (isCurrentDate) {
+    df2 <- rbind(x=df[[val]],y= df2)
+  }
+}
+
+df2$"Time of Collection" <- currentTime
+
+#Filtering out game's without lines, Needs further testing
+df3 <- dplyr::filter(df2, !(df2$ML == "--"))
+#print(df3)
+
+
+df3 <- na.omit(df2)
+
+```
+
+```{r}
+#Working with implied edge calculations
+comp_df <- df3
+comp_df$"Implied Probability" <- 0
+comp_df$"Implied Edge" <- 0
+
+for (x in 1:nrow(comp_df)) {
+  moneyline <- comp_df[x, 4]
+  impliedProbability <- comp_df[x, 10]
+  
+  if (moneyline > 0) {
+    impliedProbability <- 100/(moneyline + 100)
+  }
+  else {
+    impliedProbability <- (moneyline * -1)/((moneyline * -1) + 100)
+  }
+  comp_df[x,10] <- impliedProbability
+  comp_df[x,11] <- (as.numeric(sub("%","",comp_df[x, 5]))/100) - impliedProbability
+}
+
+#print(comp_df)
+```
+
+
+```{r}
+#Writing comp_df to a csv file, final step in data collection
+
+#To start with, you need to set col.names to TRUE so that the row names appear in the file
+write.table(comp_df, "Data/data.csv", append = TRUE, sep = ",", col.names = FALSE, row.names = FALSE)
+```
+
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or by pressing *Ctrl+Alt+I*.
+
+When you save the notebook, an HTML file containing the code and output will be saved alongside it (click the *Preview* button or press *Ctrl+Shift+K* to preview the HTML file).
+
+The preview shows you a rendered HTML copy of the contents of the editor. Consequently, unlike *Knit*, *Preview* does not run any R code chunks. Instead, the output of the chunk when it was last run in the editor is displayed.
